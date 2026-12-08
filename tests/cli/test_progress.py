@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -350,3 +350,33 @@ class TestTrackingProgressLifecycle:
 
         output = buf.getvalue()
         assert "42 / --" in output
+
+    @pytest.mark.parametrize("force_terminal", [False, True])
+    def test_completed_on_output_encoding_without_glyphs(self, force_terminal: bool) -> None:
+        """Piped or redirected output on Windows is cp1252, which has no check mark or spinner glyphs."""
+        raw = BytesIO()
+        console = Console(file=TextIOWrapper(raw, encoding="cp1252"), force_terminal=force_terminal, width=200)
+        source_info = _SourceInfo(source_type="video", total_frames=5)
+
+        with _TrackingProgress(source_info, console=console) as progress:
+            for _ in range(5):
+                progress.update()
+            progress.complete()
+
+        console.file.flush()
+        assert "+ Tracking   5 / 5 frames" in raw.getvalue().decode("cp1252")
+
+    def test_error_on_output_encoding_without_glyphs(self) -> None:
+        raw = BytesIO()
+        console = Console(file=TextIOWrapper(raw, encoding="cp1252"), width=200)
+        source_info = _SourceInfo(source_type="stream")
+
+        progress = _TrackingProgress(source_info, console=console)
+        progress.__enter__()
+        progress.update()
+        progress.__exit__(RuntimeError, RuntimeError("connection lost"), None)
+
+        console.file.flush()
+        output = raw.getvalue().decode("cp1252")
+        assert "x Tracking" in output
+        assert "(source lost)" in output

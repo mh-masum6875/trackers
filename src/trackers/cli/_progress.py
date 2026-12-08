@@ -24,6 +24,10 @@ _SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 _STREAM_PREFIXES = ("rtsp://", "http://", "https://")
 _ICON_OK = "✓"
 _ICON_FAIL = "✗"
+# Stand-ins for an output encoding without the glyphs above, such as cp1252 when Windows output is piped or redirected.
+_ASCII_SPINNER_FRAMES = "|/-\\"
+_ASCII_ICON_OK = "+"
+_ASCII_ICON_FAIL = "x"
 
 
 @dataclass
@@ -118,7 +122,16 @@ class _TrackingProgress:
         self._console = console or Console()
         self._frames_processed = 0
         self._start_time: float = 0.0
-        self._spinner = itertools.cycle(_SPINNER_FRAMES)
+        self._spinner_frames, self._icon_ok, self._icon_fail = _SPINNER_FRAMES, _ICON_OK, _ICON_FAIL
+        try:
+            (_SPINNER_FRAMES + _ICON_OK + _ICON_FAIL).encode(self._console.encoding)
+        except (UnicodeEncodeError, LookupError):
+            self._spinner_frames, self._icon_ok, self._icon_fail = (
+                _ASCII_SPINNER_FRAMES,
+                _ASCII_ICON_OK,
+                _ASCII_ICON_FAIL,
+            )
+        self._spinner = itertools.cycle(self._spinner_frames)
         self._live: Live | None = None
         self._interrupted = False
 
@@ -144,7 +157,7 @@ class _TrackingProgress:
     def __enter__(self) -> _TrackingProgress:
         self._start_time = time.monotonic()
         self._live = Live(
-            self._build_line("⠋"),
+            self._build_line(self._spinner_frames[0]),
             console=self._console,
             refresh_per_second=12,
             transient=True,
@@ -175,14 +188,14 @@ class _TrackingProgress:
         is_real_error = exc_type is not None and not issubclass(exc_type, KeyboardInterrupt)
 
         if is_real_error:
-            return (_ICON_FAIL, "(source lost)")
+            return (self._icon_fail, "(source lost)")
 
         was_stopped_early = exc_type is not None or self._interrupted
 
         if was_stopped_early and self._is_bounded:
-            return (_ICON_FAIL, "(interrupted)")
+            return (self._icon_fail, "(interrupted)")
 
-        return (_ICON_OK, "")
+        return (self._icon_ok, "")
 
     def _build_line(
         self,
